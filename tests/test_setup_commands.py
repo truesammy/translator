@@ -1,7 +1,57 @@
-import discord
+from types import SimpleNamespace
 
-from translator_bot.commands.setup import format_links, language_choices, missing_target_permissions
+import discord
+from cryptography.fernet import Fernet
+
+from translator_bot.bot import TranslatorBot
+from translator_bot.commands.setup import (
+    format_links,
+    language_choices,
+    missing_target_permissions,
+    register_setup_commands,
+)
+from translator_bot.config import Config
+from translator_bot.db import Store
 from translator_bot.models import Link
+
+
+async def test_link_add_starts_catch_up_at_the_command_unless_the_source_has_links(tmp_path):
+    bot = TranslatorBot(Config("token", Fernet.generate_key(), tmp_path / "bot.db"))
+    bot.store = await Store.open(":memory:")
+
+    async def ensure_webhook(channel):
+        pass
+
+    async def ignore(*args, **kwargs):
+        pass
+
+    bot.poster = SimpleNamespace(ensure_webhook=ensure_webhook, close=ignore)
+    register_setup_commands(bot)
+    link_add = bot.tree.get_command("link").get_command("add").callback
+
+    def channel(channel_id):
+        everything = discord.Permissions.all()
+        return SimpleNamespace(id=channel_id, mention=f"<#{channel_id}>", permissions_for=lambda me: everything)
+
+    def interaction(interaction_id):
+        return SimpleNamespace(
+            id=interaction_id,
+            guild_id=1,
+            guild=SimpleNamespace(me=None),
+            response=SimpleNamespace(defer=ignore, send_message=ignore),
+            followup=SimpleNamespace(send=ignore),
+        )
+
+    # Linked once before, unlinked since: its old catch-up point is far in the past.
+    await bot.store.set_last_seen(1, 100, 5)
+    await link_add(interaction(900), channel(100), channel(201), "de", None)
+    assert await bot.store.get_last_seen(100) == 900
+    # A second link of a source that is in use keeps its catch-up point.
+    await bot.store.set_last_seen(1, 100, 950)
+    await link_add(interaction(990), channel(100), channel(202), "fr", None)
+    assert await bot.store.get_last_seen(100) == 950
+    assert len(await bot.store.links_for_source(100)) == 2
+    await bot.close()
 
 
 def test_format_links():

@@ -56,7 +56,7 @@ volume `data`, so it survives updates.
 | Follow the log | `docker compose logs -f` |
 | Update to the newest image | `docker compose pull && docker compose up -d` |
 | Stop | `docker compose down` |
-| Back up the database | `docker compose cp bot:/data/bot.db ./bot.db` |
+| Back up the database | `docker compose stop && docker compose cp bot:/data/bot.db ./bot.db && docker compose start` (a copy taken while the bot writes can be broken) |
 | Go back to an older version | Set `image:` in `compose.yaml` to `ghcr.io/truesammy/translator:<commit hash>` |
 
 Keep the backup secret: it holds the webhook tokens, and with one of them anyone can post in
@@ -124,7 +124,7 @@ A server without a key starts at step 2. If a step fails, runs out of quota, can
 the language or damages a mention or link, the next one is tried. If all fail, nothing is
 posted in that channel, the original gets a ⚠️ reaction, and the reason is written to the
 bot's log output. The bot tries such a message again after its next restart, and right
-after a DeepL key is saved with `/apikey set`.
+after a DeepL key is saved with `/apikey set`. Once it is posted, the ⚠️ goes away.
 
 ## Good to know
 
@@ -136,7 +136,10 @@ after a DeepL key is saved with `/apikey set`.
 - Link previews are not copied. Discord creates them again in the target channel.
 - A message longer than 2000 characters after translation is split into several messages.
 - Edits update text and embeds. Attachments added or removed by an edit are not synced.
-- Threads, forum channels, polls, stickers and voice messages are not relayed.
+- Attachments larger than 25 MB, or than the server's upload limit, are posted as a link.
+- Threads, forum channels, polls and stickers are not relayed. A voice message arrives as a plain audio file.
+- A translation made with the *Translate* menu is stored until its message is deleted or 30 days old,
+  whichever comes first. Translations behind a Translate button stay until their message is deleted.
 
 ## Develop
 

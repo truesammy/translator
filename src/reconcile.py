@@ -51,6 +51,8 @@ async def reconcile(
         for msg_id in tracked:
             if msg_id not in present:
                 await relay.handle_delete(msg_id)
+    # The text of a message translated with the Translate menu is kept no longer than the window.
+    await store.forget_untracked_translations(cutoff)
 
 
 async def prune(

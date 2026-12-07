@@ -1,7 +1,7 @@
 # Manual smoke test
 
 Run this against a test server after every change to the Discord layer. The automated
-tests do not talk to Discord. Use channels `#src`, `#de`, `#fr` and a role `@Deutsch`.
+tests do not talk to Discord. Use channels `#src`, `#de`, `#fr`, `#copy` and a role `@Deutsch`.
 
 | # | Do | Expect |
 | --- | --- | --- |
@@ -29,3 +29,9 @@ tests do not talk to Discord. Use channels `#src`, `#de`, `#fr` and a role `@Deu
 | 22 | Delete one translation in `#de` by hand, then edit its original | A new translation appears in `#de`. |
 | 23 | Set your server nickname to `Discord Updates` and post in `#src` | The translation is posted, under a name that looks the same. |
 | 24 | Take Manage Webhooks away from the bot in `#src`, then `/embed create #src` | The bot says which permission is missing, and no form opens. |
+| 25 | Give it back, delete the "Translator" webhook of `#src`, then `/embed create #src` | The embed is posted through a new webhook. |
+| 26 | After step 16, restore the network and save the DeepL key again | The message is translated and its ⚠️ disappears. |
+| 27 | `/link add #src #copy language:Original (no translation)`, `/flags add German @Deutsch`, `/flags add French`, post in `#src` | `#copy` shows the message untranslated with a 🌐 Translate button. |
+| 28 | Press 🌐 Translate as a member with `@Deutsch`, then as a member without it | The first sees the German text only for themself. The second gets a 🇩🇪 and a 🇫🇷 button to pick from. |
+| 29 | Right-click any message → *Apps → Add translate button*, press it, then delete the message | A reply with the button appears and works. Deleting the message deletes the reply. |
+| 30 | Right-click a message → *Apps → Translate* | Its translation shows only for you. |

@@ -30,6 +30,8 @@ class Poster(Protocol):
 
     async def mark_failed(self, msg: SourceMessage) -> None: ...
 
+    async def clear_failed(self, msg: SourceMessage) -> None: ...
+
 
 class Relay:
     """Keeps the translations of every source message in step with the original."""
@@ -73,8 +75,13 @@ class Relay:
             new = content_hash(msg)
             if known is None or known == new:
                 return
+            links = await self._store.links_for_source(msg.channel_id)
+            if known:
+                # Posted everywhere before: a target linked since then must not get this old message as a new one.
+                posted = await self._store.all_parts(msg.id)
+                links = [link for link in links if link.target_channel_id in posted]
             # An empty hash means the first attempt failed: what is posted now is new, so it may ping.
-            await self._sync(msg, await self._store.links_for_source(msg.channel_id), new, notify=known == "")
+            await self._sync(msg, links, new, notify=known == "", retry=known == "")
 
     async def handle_delete(self, source_message_id: int) -> None:
         async with self._locked(source_message_id):
@@ -107,7 +114,10 @@ class Relay:
             log.warning("Could not delete message %s in channel %s: %s", message_id, channel_id, error)
             return False
 
-    async def _sync(self, msg: SourceMessage, links: list[Link], new_hash: str, *, notify: bool) -> None:
+    async def _sync(
+        self, msg: SourceMessage, links: list[Link], new_hash: str, *, notify: bool, retry: bool = False
+    ) -> None:
+        """`retry`: an earlier attempt failed, so its ⚠️ goes once everything is posted."""
         chain = await self._chain_for(msg.guild_id)
         source_language = await self._store.get_source_language(msg.channel_id)
         done = await asyncio.gather(
@@ -117,6 +127,8 @@ class Relay:
         await self._store.record_source(msg.id, msg.guild_id, msg.channel_id, new_hash if all(done) else "")
         if not all(done):
             await self._poster.mark_failed(msg)
+        elif retry:
+            await self._poster.clear_failed(msg)
 
     async def _sync_link(
         self, msg: SourceMessage, link: Link, source_language: str | None, chain: TranslatorChain, notify: bool

@@ -1,5 +1,6 @@
 """The only place that turns Discord objects into our models and back."""
 
+import asyncio
 import io
 import re
 
@@ -12,6 +13,7 @@ from .models import Attachment, EmbedData, EmbedField, OutgoingPart, SourceMessa
 from .relay import MessageGone
 
 WEBHOOK_NAME = "Translator"
+MAX_UPLOAD = 25 * 1024 * 1024  # larger attachments are linked, not uploaded again
 _RESERVED = re.compile(r"discord|clyde|^everyone$|^here$", re.IGNORECASE)
 
 
@@ -102,6 +104,7 @@ class DiscordPoster:
         self._client = client
         self._store = store
         self._session: aiohttp.ClientSession | None = None
+        self._webhook_locks: dict[int, asyncio.Lock] = {}  # shortcut: one small lock per target channel, never dropped
 
     async def close(self) -> None:
         if self._session:
@@ -117,12 +120,14 @@ class DiscordPoster:
         return channel
 
     async def ensure_webhook(self, channel: discord.TextChannel) -> discord.Webhook:
-        stored = await self._store.get_webhook(channel.id)
-        if stored:
-            return discord.Webhook.partial(stored[0], stored[1], client=self._client)
-        webhook = await channel.create_webhook(name=WEBHOOK_NAME)
-        await self._store.set_webhook(channel.guild.id, channel.id, webhook.id, webhook.token)
-        return webhook
+        # One at a time per channel: two posts racing here would make two webhooks and forget one.
+        async with self._webhook_locks.setdefault(channel.id, asyncio.Lock()):
+            stored = await self._store.get_webhook(channel.id)
+            if stored:
+                return discord.Webhook.partial(stored[0], stored[1], client=self._client)
+            webhook = await channel.create_webhook(name=WEBHOOK_NAME)
+            await self._store.set_webhook(channel.guild.id, channel.id, webhook.id, webhook.token)
+            return webhook
 
     async def _download(self, url: str) -> bytes | None:
         if self._session is None:
@@ -139,8 +144,10 @@ class DiscordPoster:
         """Attachments are uploaded again; ones that are too large, or fail to download, become links."""
         # shortcut: links can push the content past 2000 characters, split again if that ever happens
         lines, files = [part.content], []
+        # Every target holds its uploads in memory: a few big videos per target could kill a small server.
+        limit = min(channel.guild.filesize_limit, MAX_UPLOAD)
         for attachment in part.attachments:
-            if attachment.size > channel.guild.filesize_limit:
+            if attachment.size > limit:
                 lines.append(attachment.url)
             elif upload:
                 data = await self._download(attachment.url)
@@ -212,5 +219,14 @@ class DiscordPoster:
             return
         try:
             await channel.get_partial_message(msg.id).add_reaction("⚠️")
+        except discord.HTTPException:
+            pass
+
+    async def clear_failed(self, msg: SourceMessage) -> None:
+        channel = self._client.get_channel(msg.channel_id)
+        if channel is None:
+            return
+        try:
+            await channel.get_partial_message(msg.id).remove_reaction("⚠️", self._client.user)
         except discord.HTTPException:
             pass

@@ -226,6 +226,18 @@ async def test_forget_translations_of_one_server(store):
     assert await store.get_translation(6, "de", "h") == b"y"
 
 
+async def test_old_translations_of_untracked_messages_are_forgotten(store):
+    await store.set_translation(5, 1, "de", "h", b"chat message, old")
+    await store.set_translation(50, 1, "de", "h", b"chat message, recent")
+    await store.record_source(6, 1, 100, "h")
+    await store.set_translation(6, 1, "de", "h", b"relayed announcement")
+    await store.add_flag_reply(1, 7, 100, 8)
+    await store.set_translation(7, 1, "de", "h", b"message with a Translate button")
+    await store.forget_untracked_translations(10)
+    assert await store.get_translation(5, "de", "h") is None
+    assert all([await store.get_translation(msg_id, "de", "h") for msg_id in (50, 6, 7)])
+
+
 async def test_delete_guild_removes_flag_data(store):
     await store.add_flag_language(1, "de", None)
     await store.set_translation(5, 1, "de", "h", b"x")

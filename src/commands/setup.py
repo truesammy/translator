@@ -135,9 +135,11 @@ def register_setup_commands(bot: "TranslatorBot") -> None:
                 f"Could not create a webhook in {target.mention}: {error.text or error.status}", ephemeral=True
             )
             return
+        was_source = bool(await bot.store.links_for_source(source.id))
         await bot.store.add_link(Link(interaction.guild_id, source.id, target.id, language, role.id if role else None))
-        if await bot.store.get_last_seen(source.id) is None:
-            # Catch-up starts here, so a message posted while the bot is offline is not missed.
+        if not was_source:
+            # Catch-up starts here: not earlier, or a channel linked once before would be posted
+            # again from where its old links ended, and not later, or an offline message is missed.
             await bot.store.set_last_seen(interaction.guild_id, source.id, interaction.id)
         ping = f", pinging {role.mention}" if role else ""
         await interaction.followup.send(

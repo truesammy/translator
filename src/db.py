@@ -285,6 +285,16 @@ class Store:
         """Stored translations of a server, to be made again after its translation settings changed."""
         await self._write("DELETE FROM translations WHERE guild_id = ?", (guild_id,))
 
+    async def forget_untracked_translations(self, before_id: int) -> None:
+        """Drop stored translations of messages older than `before_id` that are neither relayed nor
+        carry a Translate-button reply: nothing notices when those are deleted while the bot is offline."""
+        await self._write(
+            "DELETE FROM translations WHERE message_id < ? "
+            "AND message_id NOT IN (SELECT message_id FROM sources) "
+            "AND message_id NOT IN (SELECT message_id FROM flag_replies)",
+            (before_id,),
+        )
+
     async def forget_private(self, msg_id: int) -> list[tuple[int, int]]:
         """Drop a message's stored translations and flag reply. Returns (channel, reply) of the reply."""
         replies = await self._rows("SELECT channel_id, reply_id FROM flag_replies WHERE message_id = ?", (msg_id,))

@@ -199,6 +199,21 @@ async def test_failed_translation_is_retried_by_the_next_catch_up(env):
     await env.relay.handle_edit(msg)  # what catch-up calls for every tracked message
     assert len(env.poster.sent) == 2
     assert all(part.notify for _, _, part in env.poster.sent)  # posted for the first time, so it pings
+    assert env.poster.cleared == [1]  # its ⚠️ goes
+
+
+async def test_a_successful_create_or_edit_leaves_the_reaction_alone(env):
+    await env.relay.handle_create(make_msg(id=1, channel_id=100, content="a"))
+    await env.relay.handle_edit(make_msg(id=1, channel_id=100, content="b"))
+    assert env.poster.cleared == []
+
+
+async def test_edit_of_an_old_message_skips_targets_linked_after_it(env):
+    await env.relay.handle_create(make_msg(id=1, channel_id=100, content="a"))
+    await env.store.add_link(Link(1, 100, 203, "es", None))
+    await env.relay.handle_edit(make_msg(id=1, channel_id=100, content="b"))
+    assert 203 not in {channel for channel, _, _ in env.poster.sent + env.poster.edited}
+    assert await env.store.get_parts(1, 203) == []
 
 
 async def test_failed_post_is_marked_and_retried(env):

@@ -43,6 +43,7 @@ class TranslatorBot(discord.Client):
         self.config = config
         self.tree = app_commands.CommandTree(self)
         self._catch_up: asyncio.Task | None = None
+        self._catch_up_again = False
 
     async def setup_hook(self) -> None:
         self.store = await Store.open(self.config.db_path)
@@ -80,14 +81,20 @@ class TranslatorBot(discord.Client):
         """Runs after every (re)connect, because events are lost while disconnected."""
         if self._catch_up is None or self._catch_up.done():
             self._catch_up = asyncio.create_task(self._run_catch_up())
+        else:
+            # The running pass may have read a channel already, so it runs once more when done.
+            self._catch_up_again = True
 
     async def _run_catch_up(self) -> None:
-        try:
-            await prune(self.store, self.relay, self._guild_exists, self._channel_exists)
-            await reconcile(self.store, self.relay, self._fetch_history, datetime.now(UTC))
-            await self._drop_orphan_flag_replies()
-        except Exception:
-            log.exception("Catch-up failed")
+        self._catch_up_again = True
+        while self._catch_up_again:
+            self._catch_up_again = False
+            try:
+                await prune(self.store, self.relay, self._guild_exists, self._channel_exists)
+                await reconcile(self.store, self.relay, self._fetch_history, datetime.now(UTC))
+                await self._drop_orphan_flag_replies()
+            except Exception:
+                log.exception("Catch-up failed")
 
     async def _drop_orphan_flag_replies(self) -> None:
         """Delete Translate-button replies whose message was deleted while the bot was offline."""

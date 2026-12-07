@@ -145,10 +145,18 @@ def register_embed_commands(bot: "TranslatorBot") -> None:
 
         async def post(submitted: discord.Interaction, data: EmbedData) -> None:
             name, avatar = submitted.user.display_name, submitted.user.display_avatar.url
-            webhook = await bot.poster.ensure_webhook(channel)
-            sent = await webhook.send(
-                embed=data_to_embed(data), username=sanitize_username(name), avatar_url=avatar, wait=True
-            )
+            for attempt in (1, 2):
+                webhook = await bot.poster.ensure_webhook(channel)
+                try:
+                    sent = await webhook.send(
+                        embed=data_to_embed(data), username=sanitize_username(name), avatar_url=avatar, wait=True
+                    )
+                    break
+                except discord.NotFound:
+                    # Someone deleted our webhook: forget it and make a new one, once.
+                    await bot.store.delete_webhook(channel.id)
+                    if attempt == 2:
+                        raise
             await bot.store.record_own_embed(sent.id, submitted.guild_id, channel.id, submitted.user.id)
             # Read it back so the stored hash matches what later edit events and catch-up will see.
             message = await channel.fetch_message(sent.id)

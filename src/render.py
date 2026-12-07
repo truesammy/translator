@@ -91,14 +91,16 @@ async def render(
 
     chunks = split_text(content) or [""]
     last = len(chunks) - 1
+    # Every part may ping: a mention can land in any of them, and only mentions in a part's own text ping.
+    # Attachments ride on the first part, which an edit never replaces or drops when the part count changes.
     return [
         OutgoingPart(
             content=chunk,
             embeds=embeds if i == last else (),
-            attachments=msg.attachments if i == last else (),
-            notify=i == 0,
-            ping_roles=msg.role_mention_ids + ((link.role_id,) if pinged else ()) if i == 0 else (),
-            ping_users=msg.user_mention_ids if i == 0 else (),
+            attachments=msg.attachments if i == 0 else (),
+            notify=True,
+            ping_roles=msg.role_mention_ids + ((link.role_id,) if pinged else ()),
+            ping_users=msg.user_mention_ids,
         )
         for i, chunk in enumerate(chunks)
     ]

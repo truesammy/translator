@@ -1,3 +1,4 @@
+import asyncio
 from types import SimpleNamespace
 
 import discord
@@ -6,7 +7,7 @@ import pytest
 from translator_bot.db import Store
 from translator_bot.discord_io import DiscordPoster, button_view, data_to_embed, embed_to_data, sanitize_username, snapshot
 from translator_bot.flags import flag_id, translate_id
-from translator_bot.models import OutgoingPart
+from translator_bot.models import Attachment, OutgoingPart
 from translator_bot.relay import MessageGone
 
 
@@ -106,7 +107,7 @@ class FakeWebhook:
     def __init__(self, webhook_id, *, gone=False):
         self.id, self.token, self.gone = webhook_id, f"token{webhook_id}", gone
 
-    async def send(self, content, **options):
+    async def send(self, content=None, **options):
         if self.gone:
             raise not_found()
         return SimpleNamespace(id=55)
@@ -122,14 +123,18 @@ async def poster(monkeypatch):
     created = []
 
     async def create_webhook(name):
-        created.append(FakeWebhook(2))
+        await asyncio.sleep(0)  # a real request: others run meanwhile
+        created.append(FakeWebhook(2 + len(created)))
         return created[-1]
 
     channel = SimpleNamespace(id=201, guild=SimpleNamespace(id=1, filesize_limit=10**7), create_webhook=create_webhook)
     # A stored webhook is the one that was deleted in Discord.
     monkeypatch.setattr(discord.Webhook, "partial", lambda *args, **kwargs: FakeWebhook(args[0], gone=args[0] == 1))
     yield SimpleNamespace(
-        poster=DiscordPoster(SimpleNamespace(get_channel=lambda channel_id: channel), store), store=store
+        poster=DiscordPoster(SimpleNamespace(get_channel=lambda channel_id: channel), store),
+        store=store,
+        channel=channel,
+        created=created,
     )
     await store.close()
 
@@ -140,6 +145,23 @@ PART = OutgoingPart("hi", (), (), True)
 async def test_send_makes_a_new_webhook_when_ours_was_deleted(poster):
     assert await poster.poster.send(201, "Mika", None, PART) == 55
     assert await poster.store.get_webhook(201) == (2, "token2")
+
+
+async def test_posts_racing_for_a_new_webhook_make_only_one(poster):
+    await poster.store.delete_webhook(201)
+    first, second = await asyncio.gather(
+        poster.poster.ensure_webhook(poster.channel), poster.poster.ensure_webhook(poster.channel)
+    )
+    assert len(poster.created) == 1 and first.id == second.id == 2
+
+
+async def test_big_attachments_become_links_even_where_uploads_are_allowed(poster):
+    poster.channel.guild.filesize_limit = 100 * 1024 * 1024  # a boosted server
+    files = (Attachment("clip.mp4", "https://cdn/clip.mp4", 30 * 1024 * 1024),)
+    content, uploads = await poster.poster._content_and_files(
+        OutgoingPart("hi", (), files, True), poster.channel, upload=True
+    )
+    assert content == "hi\nhttps://cdn/clip.mp4" and uploads == []
 
 
 async def test_edit_of_a_message_that_is_gone_raises_message_gone(poster):

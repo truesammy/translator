@@ -25,7 +25,7 @@ class FakePoster:
     """Records what the relay would post to Discord."""
 
     def __init__(self):
-        self.sent, self.edited, self.deleted, self.failed = [], [], [], []
+        self.sent, self.edited, self.deleted, self.failed, self.cleared = [], [], [], [], []
         self.fail_channels: set[int] = set()
         self.fail_delete: set[int] = set()  # channels where delete() fails
         self.gone: set[int] = set()  # message ids that can no longer be edited
@@ -53,6 +53,9 @@ class FakePoster:
 
     async def mark_failed(self, msg):
         self.failed.append(msg.id)
+
+    async def clear_failed(self, msg):
+        self.cleared.append(msg.id)
 
 
 class FakeTranslator:

@@ -55,6 +55,8 @@ async def test_catch_up_runs_again_after_a_reconnect(tmp_path, monkeypatch):
 
     async def fake_reconcile(*args):
         runs.append(1)
+        if len(runs) == 1:
+            bot.start_catch_up()  # a reconnect, or a saved DeepL key, while the first pass runs
 
     async def fake_prune(*args):
         pass
@@ -66,11 +68,12 @@ async def test_catch_up_runs_again_after_a_reconnect(tmp_path, monkeypatch):
     bot.start_catch_up()
     first = bot._catch_up
     bot.start_catch_up()
-    assert bot._catch_up is first  # still running: no second one
+    assert bot._catch_up is first  # not started yet: the same pass covers it
     await first
+    assert len(runs) == 2  # the request made during the first pass got a second one
     bot.start_catch_up()
     await bot._catch_up
-    assert len(runs) == 2
+    assert len(runs) == 3
 
 
 async def test_reply_of_a_message_deleted_while_offline_is_deleted(tmp_path):

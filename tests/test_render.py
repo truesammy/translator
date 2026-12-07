@@ -101,14 +101,25 @@ async def test_message_with_nothing_to_relay_yields_no_parts():
     assert await render(make_msg(content=""), make_link(), None, chain()) == []
 
 
-async def test_long_translation_is_split_and_only_first_part_notifies():
+async def test_long_translation_is_split_with_attachments_first_and_embeds_last():
     long = FakeTranslator("a", transform=lambda text, lang: ("wort " * 900).strip())
-    msg = make_msg(content="x", embeds=(make_embed(title="T"),))
+    files = (Attachment("a.png", "u", 1),)
+    msg = make_msg(content="x", embeds=(make_embed(title="T"),), attachments=files)
     parts = await render(msg, make_link(), None, TranslatorChain([long]))
     assert len(parts) > 1
-    assert [p.notify for p in parts] == [True] + [False] * (len(parts) - 1)
     assert parts[-1].embeds and not parts[0].embeds
+    # An edit that changes the part count keeps the first part, so its files are never doubled or lost.
+    assert parts[0].attachments == files and all(not p.attachments for p in parts[1:])
     assert all(len(p.content) <= 2000 for p in parts)
+
+
+async def test_a_ping_in_a_later_part_still_pings():
+    # A long announcement often ends with its ping, which lands in the last part.
+    msg = make_msg(content="hi @everyone", mention_everyone=True, role_mention_ids=(7,), user_mention_ids=(9,))
+    long = FakeTranslator("a", transform=lambda text, lang: "wort " * 450 + text)
+    parts = await render(msg, make_link(role_id=5), None, TranslatorChain([long]))
+    assert len(parts) == 2 and "<@&5>" in parts[-1].content
+    assert all(p.notify and p.ping_roles == (7, 5) and p.ping_users == (9,) for p in parts)
 
 
 async def test_embed_limits_enforced():
