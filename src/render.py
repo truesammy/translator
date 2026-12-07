@@ -9,6 +9,7 @@ from .protect import mask, unmask
 from .splitting import split_text, truncate
 
 TITLE, DESCRIPTION, FIELD_NAME, FIELD_VALUE, FOOTER, AUTHOR, EMBED_TOTAL = 256, 4096, 256, 1024, 2048, 256, 6000
+MESSAGE = 2000
 _CDN_SIGNATURE = re.compile(r"(https://(?:cdn|media)\.discordapp\.(?:com|net)/[^\s'?]*)\?[^\s']*")
 
 
@@ -90,6 +91,10 @@ async def render(
         embeds += (_rebuild_embed(embed, restored, EMBED_TOTAL - sum(map(_embed_length, embeds))),)
 
     chunks = split_text(content) or [""]
+    # Attachments too large to upload become links in the first part's text: if they don't fit there,
+    # the attachments get a part of their own.
+    if chunks[0] and len(chunks[0]) + sum(len(a.url) + 1 for a in msg.attachments) > MESSAGE:
+        chunks.insert(0, "")
     last = len(chunks) - 1
     # Every part may ping: a mention can land in any of them, and only mentions in a part's own text ping.
     # Attachments ride on the first part, which an edit never replaces or drops when the part count changes.
@@ -101,6 +106,7 @@ async def render(
             notify=True,
             ping_roles=msg.role_mention_ids + ((link.role_id,) if pinged else ()),
             ping_users=msg.user_mention_ids,
+            silent=msg.silent,
         )
         for i, chunk in enumerate(chunks)
     ]

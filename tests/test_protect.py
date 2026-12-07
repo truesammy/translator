@@ -25,6 +25,7 @@ def rt(s):
         "-# small print",
         "***both*** __underline__ ~~strike~~ *one*",
         "<https://example.com/hidden> plain",
+        "see <id:customize> and <id:browse>",
         "",
     ],
 )
@@ -35,6 +36,11 @@ def test_round_trip_is_identity(s):
 def test_only_text_is_left_for_translation():
     masked, _ = mask("**Maintenance** starts <t:1700000000:F> in <#123>")
     assert re.sub(r'<m id="\d+"/>', "", masked) == "Maintenance starts  in "
+
+
+def test_server_guide_links_are_hidden():
+    masked, _ = mask("open <id:customize>")
+    assert "customize" not in masked
 
 
 def test_line_prefixes_are_hidden():

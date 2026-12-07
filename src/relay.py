@@ -15,6 +15,12 @@ from .render import content_hash, render
 
 log = logging.getLogger(__name__)
 
+# Stored instead of the hash when an edit could not be synced everywhere: never equal to a real hash,
+# so the next catch-up tries again, and not empty, so that try is still an edit, not a first post.
+EDIT_FAILED = "edit failed"
+# Hash of a message without text, embeds or attachments.
+NOTHING = content_hash(SourceMessage(0, 0, 0, "", None, ""))
+
 
 class MessageGone(Exception):
     """Poster.edit raises this when the message cannot be edited any more: it was deleted
@@ -67,7 +73,7 @@ class Relay:
             # Empty until every target is done: a crash in between leaves it for the next catch-up.
             await self._store.record_source(msg.id, msg.guild_id, msg.channel_id, "")
             await self._store.set_last_seen(msg.guild_id, msg.channel_id, msg.id)
-            await self._sync(msg, links, content_hash(msg), notify=True)
+            await self._sync(msg, links, content_hash(msg), notify=True, failed="")
 
     async def handle_edit(self, msg: SourceMessage) -> None:
         async with self._locked(msg.id):
@@ -76,12 +82,16 @@ class Relay:
             if known is None or known == new:
                 return
             links = await self._store.links_for_source(msg.channel_id)
-            if known:
-                # Posted everywhere before: a target linked since then must not get this old message as a new one.
+            # New where its first attempt failed, or where it had nothing to post yet (a bot's "thinking…"
+            # that this edit fills in): then it goes everywhere and may ping.
+            first = known in ("", NOTHING)
+            if not first:
+                # A target linked since it was posted must not get this old message as a new one.
                 posted = await self._store.all_parts(msg.id)
                 links = [link for link in links if link.target_channel_id in posted]
-            # An empty hash means the first attempt failed: what is posted now is new, so it may ping.
-            await self._sync(msg, links, new, notify=known == "", retry=known == "")
+            await self._sync(
+                msg, links, new, notify=first, failed="" if first else EDIT_FAILED, retry=known in ("", EDIT_FAILED)
+            )
 
     async def handle_delete(self, source_message_id: int) -> None:
         async with self._locked(source_message_id):
@@ -115,30 +125,45 @@ class Relay:
             return False
 
     async def _sync(
-        self, msg: SourceMessage, links: list[Link], new_hash: str, *, notify: bool, retry: bool = False
+        self, msg: SourceMessage, links: list[Link], new_hash: str, *, notify: bool, failed: str, retry: bool = False
     ) -> None:
-        """`retry`: an earlier attempt failed, so its ⚠️ goes once everything is posted."""
+        """`failed`: what to store when a target fails, so the next catch-up tries again.
+        `retry`: an earlier attempt failed, so its ⚠️ goes once everything is posted."""
         chain = await self._chain_for(msg.guild_id)
         source_language = await self._store.get_source_language(msg.channel_id)
         done = await asyncio.gather(
-            *(self._sync_link(msg, link, source_language, chain, notify) for link in links)
+            *(self._sync_link(msg, link, source_language, chain, notify, new_hash) for link in links)
         )
-        # An empty hash never matches, so the next catch-up tries this message again.
-        await self._store.record_source(msg.id, msg.guild_id, msg.channel_id, new_hash if all(done) else "")
+        await self._store.record_source(msg.id, msg.guild_id, msg.channel_id, new_hash if all(done) else failed)
         if not all(done):
             await self._poster.mark_failed(msg)
         elif retry:
             await self._poster.clear_failed(msg)
 
     async def _sync_link(
-        self, msg: SourceMessage, link: Link, source_language: str | None, chain: TranslatorChain, notify: bool
+        self,
+        msg: SourceMessage,
+        link: Link,
+        source_language: str | None,
+        chain: TranslatorChain,
+        notify: bool,
+        new_hash: str,
     ) -> bool:
         """Bring one target channel up to date. False when it could not be translated or posted."""
+        # Up to date already, e.g. when another target failed last time: no translation, no edit.
+        if await self._store.get_parts_hash(msg.id, link.target_channel_id) == new_hash:
+            return True
         async with self._slots:
-            return await self._sync_link_now(msg, link, source_language, chain, notify)
+            return await self._sync_link_now(msg, link, source_language, chain, notify, new_hash)
 
     async def _sync_link_now(
-        self, msg: SourceMessage, link: Link, source_language: str | None, chain: TranslatorChain, notify: bool
+        self,
+        msg: SourceMessage,
+        link: Link,
+        source_language: str | None,
+        chain: TranslatorChain,
+        notify: bool,
+        new_hash: str,
     ) -> bool:
         target = link.target_channel_id
         try:
@@ -175,7 +200,7 @@ class Relay:
             log.warning("Could not post to channel %s: %s", target, error)
             posted += existing[len(posted) :]  # keep tracking what is still there
             ok = False
-        await self._store.set_parts(msg.id, target, posted)
+        await self._store.set_parts(msg.id, target, posted, new_hash if ok else "")
         return ok
 
     async def private_translation(self, msg: SourceMessage, language: str) -> list[OutgoingPart]:

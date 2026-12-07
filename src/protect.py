@@ -10,7 +10,7 @@ _PROTECTED = re.compile(
     | `[^`\n]+`                                       # inline code
     | <\s*m\s+id[^>\n]*>                              # text that already looks like a placeholder
     | @everyone | @here
-    | <@[!&]?\d+> | <\#\d+>                           # user, role, channel mention
+    | <@[!&]?\d+> | <\#\d+> | <id:\w+>                # user, role, channel mention, server guide link
     | <a?:\w+:\d+>                                    # custom emoji
     | <t:-?\d+(?::[a-zA-Z])?>                         # timestamp
     | </[^>\n]+:\d+>                                  # command mention

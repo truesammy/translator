@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS sources (
 CREATE TABLE IF NOT EXISTS parts (
     message_id INTEGER NOT NULL, guild_id INTEGER NOT NULL, source_id INTEGER NOT NULL,
     target_id INTEGER NOT NULL, part_index INTEGER NOT NULL, target_message_id INTEGER NOT NULL,
-    PRIMARY KEY (message_id, target_id, part_index));
+    content_hash TEXT, PRIMARY KEY (message_id, target_id, part_index));
 CREATE TABLE IF NOT EXISTS webhooks (
     channel_id INTEGER PRIMARY KEY, guild_id INTEGER NOT NULL,
     webhook_id INTEGER NOT NULL, token TEXT NOT NULL);
@@ -54,10 +54,11 @@ class Store:
             Path(path).parent.mkdir(parents=True, exist_ok=True)
         db = await aiosqlite.connect(path)
         await db.executescript(SCHEMA)
-        # Some databases were created while this column did not exist.
-        columns = await (await db.execute("PRAGMA table_info(own_embeds)")).fetchall()
-        if not any(column[1] == "author_id" for column in columns):
-            await db.execute("ALTER TABLE own_embeds ADD COLUMN author_id INTEGER")
+        # Some databases were created while these columns did not exist.
+        for table, column, kind in (("own_embeds", "author_id", "INTEGER"), ("parts", "content_hash", "TEXT")):
+            columns = await (await db.execute(f"PRAGMA table_info({table})")).fetchall()
+            if not any(existing[1] == column for existing in columns):
+                await db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
         await db.commit()
         return cls(db)
 
@@ -171,14 +172,22 @@ class Store:
         )
         return [row[0] for row in rows]
 
-    async def set_parts(self, msg_id: int, target_id: int, target_message_ids: list[int]) -> None:
+    async def set_parts(
+        self, msg_id: int, target_id: int, target_message_ids: list[int], content_hash: str = ""
+    ) -> None:
+        """`content_hash`: the content these parts show, empty when they may be incomplete."""
         await self._db.execute("DELETE FROM parts WHERE message_id = ? AND target_id = ?", (msg_id, target_id))
         await self._db.executemany(
-            "INSERT INTO parts (message_id, guild_id, source_id, target_id, part_index, target_message_id) "
-            "SELECT message_id, guild_id, channel_id, ?, ?, ? FROM sources WHERE message_id = ?",
-            [(target_id, index, part_id, msg_id) for index, part_id in enumerate(target_message_ids)],
+            "INSERT INTO parts (message_id, guild_id, source_id, target_id, part_index, target_message_id, "
+            "content_hash) SELECT message_id, guild_id, channel_id, ?, ?, ?, ? FROM sources WHERE message_id = ?",
+            [(target_id, index, part_id, content_hash, msg_id) for index, part_id in enumerate(target_message_ids)],
         )
         await self._db.commit()
+
+    async def get_parts_hash(self, msg_id: int, target_id: int) -> str | None:
+        """The content hash set_parts stored with this target's parts."""
+        sql = "SELECT content_hash FROM parts WHERE message_id = ? AND target_id = ? AND part_index = 0"
+        return await self._value(sql, (msg_id, target_id))
 
     async def get_parts(self, msg_id: int, target_id: int) -> list[int]:
         rows = await self._rows(
@@ -222,8 +231,12 @@ class Store:
             (channel_id, guild_id, webhook_id, token),
         )
 
-    async def delete_webhook(self, channel_id: int) -> None:
-        await self._write("DELETE FROM webhooks WHERE channel_id = ?", (channel_id,))
+    async def delete_webhook(self, channel_id: int, webhook_id: int | None = None) -> None:
+        """With `webhook_id`, only if that is still the stored one: another post may have replaced it already."""
+        await self._write(
+            "DELETE FROM webhooks WHERE channel_id = ? AND (? IS NULL OR webhook_id = ?)",
+            (channel_id, webhook_id, webhook_id),
+        )
 
     async def own_webhook_ids(self) -> set[int]:
         return {row[0] for row in await self._rows("SELECT webhook_id FROM webhooks")}

@@ -47,6 +47,9 @@ async def send_translation(interaction: discord.Interaction, channel_id: int, me
     )
     if not allowed or channel is None or channel.guild.id != interaction.guild_id:
         return await answer("This message is no longer available.")
+    # The code comes from the client too: only offered languages use the server's quota.
+    if code not in {offered for offered, _ in await bot.store.flag_languages(interaction.guild_id)}:
+        return await answer("That language is not offered any more.")
     try:
         message = await channel.fetch_message(message_id)
     except discord.HTTPException:

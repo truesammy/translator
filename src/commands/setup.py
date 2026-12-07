@@ -2,6 +2,7 @@ import asyncio
 from typing import TYPE_CHECKING
 
 import discord
+from cryptography.fernet import InvalidToken
 from discord import app_commands
 
 from ..crypto import decrypt, encrypt
@@ -206,7 +207,15 @@ def register_setup_commands(bot: "TranslatorBot") -> None:
             return await reply(interaction, "No DeepL key set. Using Google Translate.")
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
-            used, limit = await DeepLOfficial(decrypt(bot.config.fernet_key, encrypted)).usage()
+            key = decrypt(bot.config.fernet_key, encrypted)
+        except InvalidToken:
+            await interaction.followup.send(
+                "The stored key cannot be read, because ENCRYPTION_KEY changed. Set it again with /apikey set.",
+                ephemeral=True,
+            )
+            return
+        try:
+            used, limit = await DeepLOfficial(key).usage()
         except Exception:
             await interaction.followup.send("DeepL key set, but DeepL does not accept it right now.", ephemeral=True)
             return

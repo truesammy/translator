@@ -216,6 +216,49 @@ async def test_edit_of_an_old_message_skips_targets_linked_after_it(env):
     assert await env.store.get_parts(1, 203) == []
 
 
+async def test_a_bots_thinking_message_is_posted_once_its_answer_is_edited_in(env):
+    # A bot that needs time first posts an empty "thinking…" message, then edits its answer into it.
+    await env.relay.handle_create(make_msg(id=1, channel_id=100, content=""))
+    assert env.poster.sent == []
+    await env.relay.handle_edit(make_msg(id=1, channel_id=100, content="answer"))
+    assert {(c, p.content, p.notify) for c, _, p in env.poster.sent} == {(201, "[de] answer", True), (202, "[fr] answer", True)}
+
+
+async def test_a_failed_edit_is_retried_as_an_edit(env):
+    await env.relay.handle_create(make_msg(id=1, channel_id=100, content="a"))
+    await env.store.add_link(Link(1, 100, 203, "es", None))
+    env.providers[0].fail = "down"
+    await env.relay.handle_edit(make_msg(id=1, channel_id=100, content="b"))
+    assert env.poster.failed == [1]
+    env.providers[0].fail = None
+    await env.relay.handle_edit(make_msg(id=1, channel_id=100, content="b"))  # the next catch-up
+    # Still an edit: no new post, and the channel linked since then gets nothing.
+    assert len(env.poster.sent) == 2 and {c for c, _, _ in env.poster.edited} == {201, 202}
+    assert env.poster.cleared == [1]
+
+
+async def test_an_edit_back_to_the_text_before_a_failed_edit_is_not_lost(env):
+    await env.relay.handle_create(make_msg(id=1, channel_id=100, content="a"))
+    env.poster.gone = set(await env.store.get_parts(1, 201))  # 201 cannot take the edit to "b"
+    env.poster.fail_channels = {201}
+    await env.relay.handle_edit(make_msg(id=1, channel_id=100, content="b"))
+    env.poster.gone, env.poster.fail_channels = set(), set()
+    await env.relay.handle_edit(make_msg(id=1, channel_id=100, content="a"))
+    # 202 showed "b" and goes back, 201 lost its message and gets it again.
+    assert {(c, p.content) for c, _, p in env.poster.edited[-2:]} == {(201, "[de] a"), (202, "[fr] a")}
+
+
+async def test_a_target_that_is_up_to_date_is_not_translated_again(env):
+    env.poster.fail_channels = {201}
+    msg = make_msg(id=1, channel_id=100, content="hi")
+    await env.relay.handle_create(msg)
+    calls = len(env.providers[0].calls)
+    env.poster.fail_channels = set()
+    await env.relay.handle_edit(msg)  # what every catch-up does with a message that failed somewhere
+    assert len(env.providers[0].calls) == calls + 1 and env.poster.edited == []
+    assert [c for c, _, _ in env.poster.sent] == [202, 201]
+
+
 async def test_failed_post_is_marked_and_retried(env):
     env.poster.fail_channels = {201}
     msg = make_msg(id=1, channel_id=100, content="hi")

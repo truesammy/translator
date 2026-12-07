@@ -35,6 +35,7 @@ class FakeInteraction:
 async def bot():
     store = await Store.open(":memory:")
     await store.add_link(make_link(language="original", target=201))  # copies of channel 100 land in 201
+    await store.add_flag_language(1, "de", None)
 
     async def chain_for(guild_id):
         return chain()
@@ -61,6 +62,13 @@ async def test_a_button_naming_a_channel_without_copies_here_reads_nothing(bot):
     interaction = FakeInteraction(bot, 300)
     await send_translation(interaction, 100, 1, "de")
     assert interaction.answers == ["This message is no longer available."]
+
+
+async def test_a_button_naming_a_language_that_is_not_offered_translates_nothing(bot):
+    # Its code comes from the client too, or from a picker shown before the language was removed.
+    interaction = FakeInteraction(bot, 100)
+    await send_translation(interaction, 100, 1, "xx-nope")
+    assert interaction.answers == ["That language is not offered any more."]
 
 
 async def test_presser_gets_the_language_of_their_role_or_picks_one(bot):

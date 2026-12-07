@@ -154,7 +154,7 @@ def register_embed_commands(bot: "TranslatorBot") -> None:
                     break
                 except discord.NotFound:
                     # Someone deleted our webhook: forget it and make a new one, once.
-                    await bot.store.delete_webhook(channel.id)
+                    await bot.store.delete_webhook(channel.id, webhook.id)
                     if attempt == 2:
                         raise
             await bot.store.record_own_embed(sent.id, submitted.guild_id, channel.id, submitted.user.id)
@@ -192,7 +192,16 @@ def register_embed_commands(bot: "TranslatorBot") -> None:
             if submitted.user.id != own[1]:
                 data = replace(data, description=with_editor(data.description, submitted.user.id))
             webhook = await bot.poster.ensure_webhook(channel)
-            await webhook.edit_message(message_id, embed=data_to_embed(data))
+            try:
+                await webhook.edit_message(message_id, embed=data_to_embed(data))
+            except discord.NotFound:
+                # Only the webhook that posted a message can edit it.
+                await submitted.followup.send(
+                    "This embed can no longer be edited: it was deleted, or the webhook that posted it was "
+                    "replaced. Post it again with /embed create.",
+                    ephemeral=True,
+                )
+                return
             edited = await channel.fetch_message(message_id)
             await bot.relay.handle_edit(snapshot(edited, own_webhook_ids=set()))
             await submitted.followup.send("Embed updated.", ephemeral=True)

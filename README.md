@@ -132,12 +132,16 @@ after a DeepL key is saved with `/apikey set`. Once it is posted, the ⚠️ goe
   That one is not covered by Google's terms, blocks addresses quickly and can stop
   working at any time. For dependable translations, set a DeepL key.
 - A translation pings only what pinged in the original. `@everyone` written by someone
-  who may not mention everyone stays plain text in every channel.
+  who may not mention everyone stays plain text in every channel. `@silent` messages stay silent.
 - Link previews are not copied. Discord creates them again in the target channel.
 - A message longer than 2000 characters after translation is split into several messages.
 - Edits update text and embeds. Attachments added or removed by an edit are not synced.
-- Attachments larger than 25 MB, or than the server's upload limit, are posted as a link.
-- Threads, forum channels, polls and stickers are not relayed. A voice message arrives as a plain audio file.
+- Attachments are uploaded again up to 25 MB per message and the server's upload limit; the rest are posted as links.
+- A forwarded message is relayed with its text and attachments, under the name of whoever forwarded it.
+- Threads, forum channels, polls, stickers and messages built from components (Components V2) are not relayed.
+  A voice message arrives as a plain audio file.
+- `/embed edit` works only while the webhook that posted the embed exists. If someone deletes the "Translator"
+  webhook of the source channel, older embeds can no longer be edited: post them again.
 - A translation made with the *Translate* menu is stored until its message is deleted or 30 days old,
   whichever comes first. Translations behind a Translate button stay until their message is deleted.
 

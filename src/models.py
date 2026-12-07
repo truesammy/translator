@@ -49,6 +49,7 @@ class SourceMessage:
     mention_everyone: bool = False
     role_mention_ids: tuple[int, ...] = ()
     user_mention_ids: tuple[int, ...] = ()
+    silent: bool = False  # sent with @silent: mentions highlight, but nobody gets a notification
 
 
 @dataclass(frozen=True)
@@ -69,3 +70,4 @@ class OutgoingPart:
     ping_roles: tuple[int, ...] = ()  # roles this part may notify, only when `notify` is set
     ping_users: tuple[int, ...] = ()  # users this part may notify, only when `notify` is set
     buttons: tuple[str, ...] = ()  # custom ids of flag buttons
+    silent: bool = False

@@ -59,6 +59,8 @@ def fake_message(*, from_bot=False, **overrides):
         mention_everyone=False,
         role_mentions=[],
         mentions=[],
+        message_snapshots=[],
+        flags=SimpleNamespace(suppress_notifications=False),
     )
     return SimpleNamespace(**{**values, **overrides})
 
@@ -92,6 +94,19 @@ def test_snapshot_records_what_really_pinged():
     )
     msg = snapshot(message, own_webhook_ids=set())
     assert msg.mention_everyone and msg.role_mention_ids == (7,) and msg.user_mention_ids == (9,)
+
+
+def test_snapshot_of_a_forwarded_message_shows_what_it_forwards():
+    forwarded = SimpleNamespace(
+        content="news", embeds=[discord.Embed(title="Card")], attachments=[SimpleNamespace(filename="a.png", url="u", size=1)]
+    )
+    msg = snapshot(fake_message(content="", message_snapshots=[forwarded]), own_webhook_ids=set())
+    assert (msg.content, [e.title for e in msg.embeds], [a.filename for a in msg.attachments]) == ("news", ["Card"], ["a.png"])
+
+
+def test_snapshot_keeps_a_message_silent():
+    message = fake_message(flags=SimpleNamespace(suppress_notifications=True))
+    assert snapshot(message, own_webhook_ids=set()).silent
 
 
 @pytest.mark.parametrize("raw", ["everyone", "Here"])
@@ -162,6 +177,30 @@ async def test_big_attachments_become_links_even_where_uploads_are_allowed(poste
         OutgoingPart("hi", (), files, True), poster.channel, upload=True
     )
     assert content == "hi\nhttps://cdn/clip.mp4" and uploads == []
+
+
+async def test_uploads_of_one_message_share_25_mib(poster):
+    poster.channel.guild.filesize_limit = 100 * 1024 * 1024
+
+    async def download(url):
+        return b"x"
+
+    poster.poster._download = download
+    files = tuple(Attachment(f"{i}.mp4", f"https://cdn/{i}.mp4", 10 * 1024 * 1024) for i in range(3))
+    content, uploads = await poster.poster._content_and_files(
+        OutgoingPart("hi", (), files, True), poster.channel, upload=True
+    )
+    assert len(uploads) == 2 and content == "hi\nhttps://cdn/2.mp4"
+    # An edit links the same one again, without uploading anything.
+    assert await poster.poster._content_and_files(
+        OutgoingPart("hi", (), files, True), poster.channel, upload=False
+    ) == (content, [])
+
+
+async def test_a_post_that_found_our_webhook_gone_keeps_a_newer_one(poster):
+    await poster.store.set_webhook(1, 201, 3, "token3")  # made meanwhile by another post
+    await poster.store.delete_webhook(201, 1)
+    assert await poster.store.get_webhook(201) == (3, "token3")
 
 
 async def test_edit_of_a_message_that_is_gone_raises_message_gone(poster):

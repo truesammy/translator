@@ -113,6 +113,21 @@ async def test_long_translation_is_split_with_attachments_first_and_embeds_last(
     assert all(len(p.content) <= 2000 for p in parts)
 
 
+async def test_attachments_get_a_part_of_their_own_when_their_links_would_not_fit():
+    # Too large to upload, an attachment becomes a link in the text of its part.
+    files = (Attachment("clip.mp4", "https://cdn/" + "c" * 100, 10**9),)
+    long = FakeTranslator("a", transform=lambda text, lang: "w" * 1950)
+    parts = await render(make_msg(content="x", attachments=files), make_link(), None, TranslatorChain([long]))
+    assert [(p.content, p.attachments) for p in parts] == [("", files), ("w" * 1950, ())]
+    short = await render(make_msg(content="x", attachments=files), make_link(), None, chain())
+    assert [(p.content, p.attachments) for p in short] == [("[de] x", files)]
+
+
+async def test_a_silent_message_stays_silent():
+    (part,) = await render(make_msg(content="hi", silent=True), make_link(), None, chain())
+    assert part.silent
+
+
 async def test_a_ping_in_a_later_part_still_pings():
     # A long announcement often ends with its ping, which lands in the last part.
     msg = make_msg(content="hi @everyone", mention_everyone=True, role_mention_ids=(7,), user_mention_ids=(9,))

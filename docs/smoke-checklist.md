@@ -23,7 +23,7 @@ tests do not talk to Discord. Use channels `#src`, `#de`, `#fr`, `#copy` and a r
 | 16 | Remove the DeepL key and block outgoing network access, then post in `#src` | The message gets a ⚠️ reaction and the bot's log names each provider and its error. |
 | 17 | Post a link to a tweet or a YouTube video in `#src` and wait ten seconds | Each target shows one preview made by Discord, not a second translated copy. |
 | 18 | As a member without the Mention Everyone permission, post `@everyone hi` in `#src` | Nobody is pinged in any target, `@everyone` stays text. |
-| 19 | Let another bot answer a slash command in `#src` | The answer is translated like any message. |
+| 19 | Let another bot answer a slash command in `#src`, once at once and once after "thinking…" | Both answers are translated like any message. |
 | 20 | Post in `#src`, delete the "Translator" webhook of `#de` in the channel settings, post again, then delete the first message | The second message arrives through a new webhook. The first translation is deleted too. |
 | 21 | After step 20, edit a message that was posted before the webhook was deleted | Its translation in `#de` is replaced by a new one. |
 | 22 | Delete one translation in `#de` by hand, then edit its original | A new translation appears in `#de`. |
@@ -35,3 +35,6 @@ tests do not talk to Discord. Use channels `#src`, `#de`, `#fr`, `#copy` and a r
 | 28 | Press 🌐 Translate as a member with `@Deutsch`, then as a member without it | The first sees the German text only for themself. The second gets a 🇩🇪 and a 🇫🇷 button to pick from. |
 | 29 | Right-click any message → *Apps → Add translate button*, press it, then delete the message | A reply with the button appears and works. Deleting the message deletes the reply. |
 | 30 | Right-click a message → *Apps → Translate* | Its translation shows only for you. |
+| 31 | Post `@silent @everyone quiet news` in `#src` | `#de` shows the `@Deutsch` mention, but nobody gets a notification. |
+| 32 | Forward a message with an image from another channel into `#src` | Both targets show its text and image. |
+| 33 | Post a text of about 1990 characters with a video larger than the server's upload limit | Each target gets the video link in a message of its own, then the text. |

@@ -13,7 +13,7 @@ from .models import Attachment, EmbedData, EmbedField, OutgoingPart, SourceMessa
 from .relay import MessageGone
 
 WEBHOOK_NAME = "Translator"
-MAX_UPLOAD = 25 * 1024 * 1024  # larger attachments are linked, not uploaded again
+MAX_UPLOAD = 25 * 1024 * 1024  # per message; attachments beyond it are linked, not uploaded again
 _RESERVED = re.compile(r"discord|clyde|^everyone$|^here$", re.IGNORECASE)
 
 
@@ -72,29 +72,34 @@ def button_view(custom_ids: tuple[str, ...]) -> discord.ui.View | None:
 
 
 def snapshot(message: discord.Message, *, own_webhook_ids: set[int]) -> SourceMessage:
+    # A forwarded message is empty itself: what it forwards is in its snapshot.
+    shown = message.message_snapshots[0] if message.message_snapshots else message
+    # Whoever wrote a forwarded message is unknown, so its embeds count as a bot's.
+    from_bot = message.author.bot or shown is not message
     return SourceMessage(
         id=message.id,
         guild_id=message.guild.id,
         channel_id=message.channel.id,
         author_name=message.author.display_name,
         author_avatar_url=message.author.display_avatar.url,
-        content=message.content,
-        embeds=tuple(embed_to_data(embed) for embed in message.embeds if _is_real_embed(embed, message)),
-        attachments=tuple(Attachment(a.filename, a.url, a.size) for a in message.attachments),
+        content=shown.content,
+        embeds=tuple(embed_to_data(embed) for embed in shown.embeds if _is_real_embed(embed, shown.content, from_bot)),
+        attachments=tuple(Attachment(a.filename, a.url, a.size) for a in shown.attachments),
         from_own_webhook=message.webhook_id in own_webhook_ids,
         mention_everyone=message.mention_everyone,
         role_mention_ids=tuple(role.id for role in message.role_mentions),
         user_mention_ids=tuple(user.id for user in message.mentions),
+        silent=message.flags.suppress_notifications,
     )
 
 
-def _is_real_embed(embed: discord.Embed, message: discord.Message) -> bool:
+def _is_real_embed(embed: discord.Embed, content: str, from_bot: bool) -> bool:
     """Link previews are left out: Discord builds them again in the target channel.
     Only bots and webhooks can send embeds, so anything on a person's message is a preview,
     and so is a bot's embed whose url is a link in the text. Some previews have type "rich"."""
-    if embed.type != "rich" or not message.author.bot:
+    if embed.type != "rich" or not from_bot:
         return False
-    return not (embed.url and embed.url in message.content)
+    return not (embed.url and embed.url in content)
 
 
 class DiscordPoster:
@@ -142,14 +147,17 @@ class DiscordPoster:
         self, part: OutgoingPart, channel: discord.TextChannel, *, upload: bool
     ) -> tuple[str, list[discord.File]]:
         """Attachments are uploaded again; ones that are too large, or fail to download, become links."""
-        # shortcut: links can push the content past 2000 characters, split again if that ever happens
+        # render leaves room for these links on the part with the attachments.
+        # shortcut: ten long links alone could pass 2000 characters, split them if that ever happens
         lines, files = [part.content], []
         # Every target holds its uploads in memory: a few big videos per target could kill a small server.
-        limit = min(channel.guild.filesize_limit, MAX_UPLOAD)
+        room = MAX_UPLOAD
         for attachment in part.attachments:
-            if attachment.size > limit:
+            if attachment.size > min(channel.guild.filesize_limit, room):
                 lines.append(attachment.url)
-            elif upload:
+                continue
+            room -= attachment.size
+            if upload:
                 data = await self._download(attachment.url)
                 if data is None:
                     lines.append(attachment.url)
@@ -176,13 +184,14 @@ class DiscordPoster:
                         users=[discord.Object(user_id) for user_id in part.ping_users] if part.notify else False,
                         roles=[discord.Object(role_id) for role_id in part.ping_roles] if part.notify else False,
                     ),
+                    silent=part.silent,
                     wait=True,
                     **options,
                 )
                 return message.id
             except discord.NotFound:
                 # Someone deleted our webhook: forget it and make a new one, once.
-                await self._store.delete_webhook(channel_id)
+                await self._store.delete_webhook(channel_id, webhook.id)
                 if attempt == 2:
                     raise
 

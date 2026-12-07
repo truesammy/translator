@@ -4,6 +4,11 @@ on:
   push:
     branches: ["**"]
 
+# A newer push cancels the older run of the same branch, so an older image can never land after a newer one.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -20,9 +25,6 @@ jobs:
   image:
     needs: test
     if: github.ref == 'refs/heads/main'  # other branches are only tested
-    # One push at a time, so an older run can never overwrite `latest` after a newer one.
-    concurrency:
-      group: image
     runs-on: ubuntu-latest
     permissions:
       contents: read

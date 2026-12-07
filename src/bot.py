@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import discord
@@ -139,14 +140,29 @@ class TranslatorBot(discord.Client):
         if channel is None or not channel.permissions_for(channel.guild.me).read_message_history:
             return None
         own = await self.store.own_webhook_ids()
+        # The history carries no server profiles, so authors would show their global name and avatar.
+        # shortcut: one member fetch per author and channel on every catch-up, fine while few people post there
+        members: dict[int, discord.Member | None] = {}
+        messages = []
         try:
-            return [
-                snapshot(message, own_webhook_ids=own)
-                async for message in channel.history(after=discord.Object(after_id), oldest_first=True, limit=None)
-                if message.type in RELAYED_TYPES and message.author != self.user
-            ]
+            async for message in channel.history(after=discord.Object(after_id), oldest_first=True, limit=None):
+                if message.type not in RELAYED_TYPES or message.author == self.user:
+                    continue
+                msg = snapshot(message, own_webhook_ids=own)
+                if message.webhook_id is None and not isinstance(message.author, discord.Member):
+                    author_id = message.author.id
+                    if author_id not in members:
+                        try:
+                            members[author_id] = await channel.guild.fetch_member(author_id)
+                        except discord.HTTPException:  # left the server: the global profile it is
+                            members[author_id] = None
+                    if members[author_id]:
+                        member = members[author_id]
+                        msg = replace(msg, author_name=member.display_name, author_avatar_url=member.display_avatar.url)
+                messages.append(msg)
         except (discord.Forbidden, discord.NotFound):
             return None
+        return messages
 
     async def on_message(self, message: discord.Message) -> None:
         # The bot itself only posts flag replies, which are not announcements.

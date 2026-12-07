@@ -12,6 +12,7 @@ from translator_bot.commands.setup import register_setup_commands
 from translator_bot.config import Config
 from translator_bot.relay import Relay
 from fakes import FakePoster
+from test_discord_io import fake_message
 
 
 async def test_all_commands_register_and_are_admin_only(tmp_path):
@@ -93,6 +94,34 @@ async def test_reply_of_a_message_deleted_while_offline_is_deleted(tmp_path):
     await bot._drop_orphan_flag_replies()
     assert poster.deleted == [(100, 6)]
     assert await bot.store.flag_reply_messages() == [(7, 100)]
+    await bot.close()
+
+
+async def test_caught_up_messages_show_the_authors_server_profile(tmp_path):
+    # The history gives users, not members: without a lookup the global name would show.
+    bot = make_bot(tmp_path)
+    bot.store = await Store.open(":memory:")
+    fetched = []
+
+    async def fetch_member(user_id):
+        fetched.append(user_id)
+        return SimpleNamespace(display_name="Nickname", display_avatar=SimpleNamespace(url="https://guild-avatar"))
+
+    async def history(**options):
+        for message_id in (1, 2):  # the same author twice
+            yield fake_message(
+                id=message_id, type=discord.MessageType.default, author=SimpleNamespace(
+                    id=9, bot=False, display_name="Global", display_avatar=SimpleNamespace(url="https://a")
+                )
+            )
+
+    permissions = SimpleNamespace(read_message_history=True)
+    guild = SimpleNamespace(id=1, me=None, fetch_member=fetch_member)
+    channel = SimpleNamespace(guild=guild, permissions_for=lambda member: permissions, history=history)
+    bot.get_channel = lambda channel_id: channel
+    messages = await bot._fetch_history(100, 0)
+    assert [(m.author_name, m.author_avatar_url) for m in messages] == [("Nickname", "https://guild-avatar")] * 2
+    assert fetched == [9]
     await bot.close()
 
 
